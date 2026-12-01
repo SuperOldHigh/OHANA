@@ -4,7 +4,7 @@ import { Camera, Check, Plus, Trash2 } from 'lucide-react'
 import { addEntry, createPerson, editEntry, editPerson } from './db'
 import { amountInput, MAX_NAME, MAX_TITLE, readAmount } from './model'
 import type { Entry, Person } from './model'
-import { compressPhoto } from './photos'
+import { PhotoCropDialog } from './PhotoCropDialog'
 import { AmountField, Avatar, Dialog } from './ui'
 
 export type Write = (operation: () => Promise<unknown>, success: string, onCommit?: () => void) => Promise<boolean>
@@ -16,8 +16,7 @@ export function PersonForm({ person, write, busy, close }: { person?: Person; wr
   const [name, setName] = useState(person?.name ?? '')
   const [amount, setAmount] = useState('')
   const [avatar, setAvatar] = useState(person?.avatar ?? null)
-  const [processing, setProcessing] = useState(false)
-  const [error, setError] = useState('')
+  const [photo, setPhoto] = useState<File | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const nameId = useId()
 
@@ -26,34 +25,35 @@ export function PersonForm({ person, write, busy, close }: { person?: Person; wr
     await write(() => person ? editPerson(person.id, name, avatar) : createPerson(name, avatar, readAmount(amount, true)),
       person ? '已更新人物資料' : '已新增人物', close)
   }
-  return <Dialog title={person ? '編輯人物' : '新增人物'} close={close} busy={busy || processing}>
-    <form onSubmit={submit} className="form">
-      <div className="photo-picker">
-        <button type="button" className="photo-button" aria-label="選擇大頭貼" disabled={processing || busy} onClick={() => picker.current?.click()}>
-          <Avatar person={{ name, avatar }} large /><span><Camera size={15} /></span>
-        </button>
-        <input hidden ref={picker} type="file" accept="image/*" aria-label="大頭貼檔案" onChange={async event => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (!file) return
-          setProcessing(true)
-          setError('')
-          try { setAvatar(await compressPhoto(file)) } catch (problem) { setError(errorMessage(problem)) }
-          finally { setProcessing(false) }
-        }} />
-        <small>{processing ? '正在處理照片…' : '大頭貼（選填）'}</small>
-        {avatar && <button type="button" className="text-button danger-text" onClick={() => setAvatar(null)} disabled={busy || processing}>移除照片</button>}
-        {error && <p className="field-error" role="alert">{error}</p>}
-      </div>
-      <div className="field"><label htmlFor={nameId}>姓名</label>
-        <input id={nameId} required maxLength={MAX_NAME} value={name} onChange={event => setName(event.target.value)} placeholder="輸入姓名" autoComplete="off" /></div>
-      {!person && <AmountField value={amount} setValue={setAmount} optional />}
-      <div className="dialog-actions">
-        <button type="button" className="button secondary" onClick={close} disabled={busy || processing}>取消</button>
-        <button className="button primary" disabled={busy || processing}>{person ? '儲存變更' : '新增人物'}</button>
-      </div>
-    </form>
-  </Dialog>
+  return <>
+    <Dialog title={person ? '編輯人物' : '新增人物'} close={close} busy={busy}>
+      <form onSubmit={submit} className="form">
+        <div className="photo-picker">
+          <button type="button" className="photo-button" aria-label="選擇大頭貼" disabled={busy} onClick={() => picker.current?.click()}>
+            <Avatar person={{ name, avatar }} large /><span><Camera size={15} /></span>
+          </button>
+          <input hidden ref={picker} type="file" accept="image/*" aria-label="大頭貼檔案" onChange={event => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) setPhoto(file)
+          }} />
+          <small>大頭貼（選填）</small>
+          {avatar && <button type="button" className="text-button danger-text" onClick={() => setAvatar(null)} disabled={busy}>移除照片</button>}
+        </div>
+        <div className="field"><label htmlFor={nameId}>姓名</label>
+          <input id={nameId} required maxLength={MAX_NAME} value={name} onChange={event => setName(event.target.value)} placeholder="輸入姓名" autoComplete="off" /></div>
+        {!person && <AmountField value={amount} setValue={setAmount} optional />}
+        <div className="dialog-actions">
+          <button type="button" className="button secondary" onClick={close} disabled={busy}>取消</button>
+          <button className="button primary" disabled={busy}>{person ? '儲存變更' : '新增人物'}</button>
+        </div>
+      </form>
+    </Dialog>
+    {photo && <PhotoCropDialog file={photo} close={() => setPhoto(null)} confirm={result => {
+      setAvatar(result)
+      setPhoto(null)
+    }} />}
+  </>
 }
 
 export function EntryForm({ personId, entry, write, busy, close, remove }: {

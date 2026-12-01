@@ -1,4 +1,4 @@
-export const VERSION = '1.0.0'
+export const VERSION = '1.1.0'
 export const MAX_NAME = 60
 export const MAX_TITLE = 120
 export const MAX_AVATAR_LENGTH = 160_000

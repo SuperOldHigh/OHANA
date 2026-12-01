@@ -5,12 +5,44 @@ import { resolve } from 'node:path'
 
 async function createPerson(page: Page, name: string, amount?: string, image = false) {
   await page.getByRole('button', { name: '新增人物', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: '新增人物' })
   await dialog.getByLabel('姓名').fill(name)
   if (amount !== undefined) await dialog.getByLabel('初始金額').fill(amount)
   if (image) {
     await dialog.locator('input[type=file]').setInputFiles(resolve('public/icon-192.png'))
+    const crop = page.getByRole('dialog', { name: '裁切大頭貼' })
+    const preview = crop.getByRole('group', { name: '大頭貼裁切預覽' })
+    const bounds = (await preview.boundingBox())!
+    const x = Math.round(bounds.x + bounds.width / 2)
+    const y = Math.round(bounds.y + bounds.height / 2)
+    const touch = await page.context().newCDPSession(page)
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x - 15, y }, { x: x + 15, y }] })
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 45, y }, { x: x + 45, y }] })
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await touch.detach()
+    const zoom = crop.getByRole('slider', { name: '縮放' })
+    await expect.poll(async () => Number(await zoom.inputValue())).toBeGreaterThan(1)
+
+    const photo = preview.locator('img')
+    const beforeDrag = await photo.evaluate(img => img.style.left)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 20, y)
+    await page.mouse.up()
+    await expect.poll(() => photo.evaluate(img => img.style.left)).not.toBe(beforeDrag)
+    await crop.getByRole('button', { name: '旋轉 90°' }).click()
+    await expect(photo).toHaveAttribute('style', /rotate\(90deg\)/)
+    await crop.getByRole('button', { name: '重設' }).click()
+    await expect(zoom).toHaveValue('1')
+    await expect(photo).toHaveAttribute('style', /rotate\(0deg\)/)
+    await zoom.fill('2')
+    await crop.getByRole('button', { name: '確認裁切' }).click()
     await expect(dialog.getByRole('button', { name: '移除照片' })).toBeVisible()
+    const dimensions = await dialog.locator('.avatar img').evaluate(async (img: HTMLImageElement) => {
+      await img.decode()
+      return [img.naturalWidth, img.naturalHeight]
+    })
+    expect(dimensions).toEqual([96, 96])
   }
   await dialog.getByRole('button', { name: '新增人物', exact: true }).click()
   await expect(dialog).toBeHidden()
@@ -108,8 +140,16 @@ test('網站子路徑、離線重新載入、照片與備份還原', async ({ pa
   await expect(page.getByTestId('person-balance')).toHaveText('+NT$ 25.50')
   await page.getByRole('button', { name: '更多功能' }).click()
   await page.getByRole('button', { name: '編輯人物' }).click()
-  await page.getByRole('dialog').getByLabel('姓名').fill('已更名')
+  const edit = page.getByRole('dialog', { name: '編輯人物' })
+  const savedAvatar = await edit.locator('.avatar img').getAttribute('src')
+  await edit.locator('input[type=file]').setInputFiles(resolve('public/icon-512.png'))
+  const crop = page.getByRole('dialog', { name: '裁切大頭貼' })
+  await crop.getByRole('button', { name: '旋轉 90°' }).click()
+  await crop.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(edit.locator('.avatar img')).toHaveAttribute('src', savedAvatar!)
+  await edit.getByLabel('姓名').fill('已更名')
   await page.getByRole('button', { name: '儲存變更' }).click()
+  await expect(page.locator('.profile-card .avatar img')).toHaveAttribute('src', savedAvatar!)
   await expect(page.getByRole('heading', { name: '已更名' })).toBeVisible()
   await page.getByRole('button', { name: '返回總覽' }).click()
   await page.getByRole('button', { name: '設定', exact: true }).click()
@@ -174,4 +214,44 @@ test('320 px 與一般手機尺寸維持版面，切換及保留主題', async (
   await page.getByRole('button', { name: '跟隨系統' }).click()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
   expect(await noOverflow()).toBe(true)
+})
+
+test('依 EXIF 方向預覽照片，旋轉後輸出相符的 JPEG', async ({ page }) => {
+  await page.goto('/')
+  const jpeg = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 120
+    canvas.height = 80
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#ff0000'
+    ctx.fillRect(0, 0, 60, 80)
+    ctx.fillStyle = '#0000ff'
+    ctx.fillRect(60, 0, 60, 80)
+    return canvas.toDataURL('image/jpeg').split(',')[1]
+  }), 'base64')
+  // APP1/EXIF with a single orientation tag (6 = 90° clockwise).
+  const exif = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex')
+  await page.getByRole('button', { name: '新增人物', exact: true }).click()
+  const form = page.getByRole('dialog', { name: '新增人物' })
+  await form.locator('input[type=file]').setInputFiles({
+    name: 'oriented.jpg', mimeType: 'image/jpeg',
+    buffer: Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]),
+  })
+  const crop = page.getByRole('dialog', { name: '裁切大頭貼' })
+  const preview = crop.locator('.photo-crop-stage img')
+  expect(await preview.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([80, 120])
+  await crop.getByRole('button', { name: '旋轉 90°' }).click()
+  await crop.getByRole('button', { name: '確認裁切' }).click()
+  const [left, right] = await form.locator('.avatar img').evaluate(async (img: HTMLImageElement) => {
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 80
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0)
+    return [Array.from(ctx.getImageData(20, 40, 1, 1).data), Array.from(ctx.getImageData(60, 40, 1, 1).data)]
+  })
+  expect(left[2]).toBeGreaterThan(240)
+  expect(left[0]).toBeLessThan(15)
+  expect(right[0]).toBeGreaterThan(240)
+  expect(right[2]).toBeLessThan(15)
 })

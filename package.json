@@ -1,6 +1,6 @@
 {
   "name": "ohana",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "歐哈哪 OHANA 個人金錢往來管理 PWA",
   "scripts": {
     "test": "vitest run",
